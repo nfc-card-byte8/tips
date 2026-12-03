@@ -29,7 +29,7 @@ const landing = (user) => layout('Propinas digitales', `
 </section>
 <section class="steps">
   <div class="card"><b>1 · Tap</b><p>El cliente toca tu tarjeta NFC o escanea el QR de la mesa, la barra o tu placa.</p></div>
-  <div class="card"><b>2 · Tap</b><p>Elige 2 €, 5 €, 10 € o la cantidad que quiera, deja una valoración y paga.</p></div>
+  <div class="card"><b>2 · Tap</b><p>Elige 2 €, 3 €, 5 € o la cantidad que quiera, deja una valoración y paga.</p></div>
   <div class="card"><b>3 · Cobras</b><p>La propina entra en tu saldo al instante. Retira a tu cuenta cuando quieras.</p></div>
 </section>
 <section class="steps">
@@ -54,8 +54,10 @@ const authForm = (mode, msg, v = {}) => layout(mode === 'login' ? 'Entrar' : 'Cr
 </section>`);
 
 // Página pública donde el cliente deja la propina (persona o bote del local).
-function tipPage({ target, isVenue, presets, feeInfo, msg, demoMode }) {
+// Con stripePk se muestra el botón directo de Apple Pay / Google Pay; el formulario queda como alternativa (tarjeta).
+function tipPage({ target, isVenue, action, presets, feeInfo, msg, demoMode, stripePk }) {
   const name = target.name;
+  const slug = isVenue ? target.slug : target.handle;
   return layout(`Propina para ${name}`, `
 <section class="tip">
   <div class="avatar" style="background:${esc(target.color || '#7c3aed')}">${isVenue ? '🍽️' : initials(name)}</div>
@@ -64,20 +66,27 @@ function tipPage({ target, isVenue, presets, feeInfo, msg, demoMode }) {
   ${target.bio ? `<p>${esc(target.bio)}</p>` : ''}
   ${isVenue ? '<p class="muted">Bote común: se reparte entre todo el equipo.</p>' : ''}
   ${flash(msg)}
-  <form method="post" class="stack" id="tipForm">
+  <form method="post" action="${esc(action)}" class="stack" id="tipForm" data-kind="${isVenue ? 'venue' : 'user'}" data-slug="${esc(slug)}">
     <div class="amounts">
       ${presets.map((p, i) => `<label class="amt"><input type="radio" name="preset" value="${p}" ${i === 1 ? 'checked' : ''}><span>${eur(p)}</span></label>`).join('')}
       <label class="amt"><input type="radio" name="preset" value="custom"><span>Otra</span></label>
     </div>
     <label class="custom hidden" id="customWrap">Cantidad (€)<input name="custom" inputmode="decimal" placeholder="7,50"></label>
-    <div class="rating" aria-label="Valoración">${[5, 4, 3, 2, 1].map((n) => `<input type="radio" name="rating" id="r${n}" value="${n}"><label for="r${n}" title="${n}">★</label>`).join('')}</div>
-    <input name="payer_name" maxlength="40" placeholder="Tu nombre (opcional)">
-    <textarea name="message" maxlength="200" rows="2" placeholder="Deja un mensaje (opcional)"></textarea>
     <label class="check"><input type="checkbox" name="cover_fee" checked data-pct="${feeInfo.pct}" data-fixed="${feeInfo.fixed}"><span>Añadir la comisión de pago (<b id="feeTxt"></b>) para que llegue el 100 %</span></label>
-    <button class="btn big" id="payBtn">Dejar propina</button>
+    ${stripePk ? `<div id="express" data-pk="${esc(stripePk)}"></div>
+    <p class="flash err hidden" id="payErr"></p>` : ''}
+    <button class="btn big ${stripePk ? 'ghost' : ''}" id="payBtn">${stripePk ? 'Pagar con tarjeta' : 'Dejar propina'}</button>
+    <details class="extras"><summary>Añadir valoración o mensaje (opcional)</summary>
+      <div class="stack">
+        <div class="rating" aria-label="Valoración">${[5, 4, 3, 2, 1].map((n) => `<input type="radio" name="rating" id="r${n}" value="${n}"><label for="r${n}" title="${n}">★</label>`).join('')}</div>
+        <input name="payer_name" maxlength="40" placeholder="Tu nombre (opcional)">
+        <textarea name="message" maxlength="200" rows="2" placeholder="Deja un mensaje (opcional)"></textarea>
+      </div>
+    </details>
     <p class="muted center">${demoMode ? '🧪 Modo demo: no se realiza ningún cargo real.' : '🔒 Pago seguro con Stripe · Apple Pay · Google Pay · Tarjeta'}</p>
   </form>
-</section>`, { bare: true });
+</section>
+${stripePk ? '<script src="https://js.stripe.com/v3/"></script>' : ''}`, { bare: true });
 }
 
 const demoCheckout = (tip, targetName) => layout('Pago', `
@@ -158,14 +167,58 @@ ${user.goal_cents ? `<section class="card"><small>Objetivo del mes: ${eur(stats.
   <h3>Mis locales y botes</h3>
   ${venues.map((v) => `<div class="venue">
     <div><b>${esc(v.name)}</b> ${v.owner_id === user.id ? '<span class="tag">responsable</span>' : ''}
-    <small class="muted">${v.members} personas · Bote: <b>${eur(v.pool)}</b> · <a href="/v/${esc(v.slug)}" target="_blank">${esc(base)}/v/${esc(v.slug)}</a></small></div>
-    ${v.owner_id === user.id ? `<div class="row wrap"><span class="tag">Código de equipo: <b>${esc(v.join_code)}</b></span>
+    <small class="muted">${v.members} personas · Bote: <b>${eur(v.pool)}</b> · Enlace NFC del bote: <a href="/b/${esc(v.slug)}" target="_blank">${esc(base)}/b/${esc(v.slug)}</a></small></div>
+    ${v.owner_id === user.id ? `<div class="row wrap"><a class="btn sm" href="/panel/locales/${v.id}">Panel del local</a><span class="tag">Código de equipo: <b>${esc(v.join_code)}</b></span>
       <form method="post" action="/panel/locales/${v.id}/repartir" class="inline"><button class="btn sm" ${v.pool <= 0 ? 'disabled' : ''}>Repartir bote</button></form></div>` : ''}
   </div>`).join('') || '<p class="muted">No perteneces a ningún local.</p>'}
   <div class="grid2">
     <form method="post" action="/panel/locales" class="row"><input name="name" required maxlength="60" placeholder="Nombre del local"><button class="btn sm">Crear local</button></form>
     <form method="post" action="/panel/locales/unirse" class="row"><input name="code" required maxlength="12" placeholder="Código de equipo"><button class="btn sm ghost">Unirme</button></form>
   </div>
+</section>`, { user });
+}
+
+// Panel del responsable del local: bote, totales, enlace NFC, movimientos y repartos.
+function venueAdmin({ venue, user, members, payouts, tips, pool, stats, boteUrl, chooseUrl, qrDataUrl, msg, ok }) {
+  const st = (label, x) => `<div class="card stat"><small>${label}</small><b>${eur(x.s)}</b><small>${x.c} propinas</small></div>`;
+  const share = members.length ? Math.floor(pool / members.length) : 0;
+  return layout(venue.name, `
+${flash(msg)}${flash(ok, 'ok')}
+<p><a href="/panel">← Mi panel</a></p>
+<h1>${esc(venue.name)}</h1>
+<section class="grid4">
+  <div class="card stat hl"><small>Bote por repartir</small><b>${eur(pool)}</b><small>${members.length} personas · ${eur(share)} cada una</small></div>
+  ${st('Hoy', stats.today)}${st('Últimos 7 días', stats.week)}${st('Este mes', stats.month)}
+</section>
+<section class="grid2">
+  <div class="card center">
+    <h3>Etiqueta NFC / QR del bote</h3>
+    <img class="qr" src="${qrDataUrl}" alt="Código QR del bote">
+    <p><code>${esc(boteUrl)}</code></p>
+    <div class="row wrap center">
+      <button class="btn sm" data-nfc="${esc(boteUrl)}">Grabar en etiqueta NFC</button>
+      <button class="btn sm ghost" data-copy="${esc(boteUrl)}">Copiar enlace</button>
+      <a class="btn sm ghost" href="/panel/locales/${venue.id}/qr.png" download="bote-${esc(venue.slug)}.png">Descargar QR</a>
+    </div>
+    <p class="muted" id="nfcMsg">Este enlace lleva directo a elegir 2, 3, 5 € u otra cantidad. La grabación NFC funciona en Chrome para Android; en iPhone usa la app NFC Tools con este enlace.</p>
+    <small>Si prefieres que el cliente pueda elegir a una persona concreta: <a href="${esc(chooseUrl)}" target="_blank">${esc(chooseUrl)}</a></small>
+  </div>
+  <div class="card">
+    <h3>Repartir el bote</h3>
+    <p>Reparte ${eur(pool)} a partes iguales entre las ${members.length} personas del equipo (${eur(share)} cada una). Los céntimos sobrantes se quedan en el bote.</p>
+    <form method="post" action="/panel/locales/${venue.id}/repartir"><input type="hidden" name="from" value="local"><button class="btn" ${share <= 0 ? 'disabled' : ''}>Repartir ahora</button></form>
+    <h4>Equipo</h4>
+    <ul class="feed">${members.map((m) => `<li><div><b>${esc(m.name)}</b><small>${esc(m.title)}</small></div></li>`).join('')}</ul>
+    <small>Para añadir a alguien, que cree su cuenta y se una con el código <b>${esc(venue.join_code)}</b>.</small>
+    ${payouts.length ? `<h4>Repartos anteriores</h4><ul class="feed">${payouts.map((p) => `<li><div><b>${eur(p.total)}</b><small>${when(p.created_at)} · ${p.n} personas · ${eur(p.share)} cada una</small></div></li>`).join('')}</ul>` : ''}
+  </div>
+</section>
+<section class="card">
+  <div class="row"><h3>Propinas recibidas</h3><a class="btn sm ghost" style="flex:0 0 auto" href="/panel/locales/${venue.id}/propinas.csv">Descargar Excel (CSV)</a></div>
+  <small>Total histórico: <b>${eur(stats.all.s)}</b> en ${stats.all.c} propinas. Importes netos que entran al bote.</small>
+  ${tips.length ? `<ul class="feed">${tips.map((t) => `<li><div><b>${eur(t.net)}</b><small>${when(t.paid_at)}${t.payer_name ? ' · ' + esc(t.payer_name) : ''}</small></div>
+    <div class="r">${stars(t.rating)}</div>${t.message ? `<p class="msg">“${esc(t.message)}”</p>` : ''}</li>`).join('')}</ul>`
+    : '<p class="muted">Aún no hay propinas en el bote. Graba la etiqueta NFC y ponla en la barra o en las mesas.</p>'}
 </section>`, { user });
 }
 
@@ -186,4 +239,4 @@ const printCard = (user, qrDataUrl, tipUrl) => `<!doctype html><html lang="es"><
 
 const notFound = () => layout('No encontrado', '<section class="narrow card center"><h2>No encontrado</h2><p>Este enlace no existe.</p><a class="btn" href="/">Inicio</a></section>');
 
-module.exports = { landing, authForm, tipPage, demoCheckout, thanks, dashboard, venuePage, printCard, notFound, eur };
+module.exports = { landing, authForm, tipPage, demoCheckout, thanks, dashboard, venueAdmin, venuePage, printCard, notFound, eur };

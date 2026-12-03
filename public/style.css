@@ -84,3 +84,9 @@ body.print { background: #fff; color: #1e1b4b; display: grid; place-items: cente
 .pcard img { width: 60mm; }
 @media print { .pcard { border: 0; } }
 @media (max-width: 480px) { .amounts { grid-template-columns: repeat(2, 1fr); } .top nav { gap: 10px; } }
+/* Pago directo y panel del local */
+#express { min-height: 48px; }
+.extras summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 4px 0; }
+.extras[open] summary { margin-bottom: 10px; }
+.stat.hl { background: color-mix(in srgb, var(--brand) 10%, var(--card)); border-color: var(--brand-2); }
+h4 { margin: 18px 0 6px; }

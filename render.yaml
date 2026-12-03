@@ -11,3 +11,10 @@ services:
       # Pon aquí la URL que te asigne Render (la que irá en los QR/NFC)
       - key: BASE_URL
         sync: false
+      # Pagos con Stripe (ver docs/STRIPE.md). Sin ellas la app funciona en modo demo.
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_PUBLISHABLE_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
