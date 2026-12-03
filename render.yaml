@@ -19,3 +19,14 @@ services:
         sync: false
       - key: STRIPE_WEBHOOK_SECRET
         sync: false
+      # Modelo de negocio (ver docs/STRIPE.md)
+      - key: STRIPE_CONNECT
+        value: "0"            # pon "1" cuando actives Stripe Connect
+      - key: SETUP_FEE_EUR
+        value: "150"
+      - key: PLATFORM_FEE_PCT
+        value: "2"
+      - key: PLATFORM_FEE_FIXED_CENTS
+        value: "5"
+      - key: ADMIN_EMAILS
+        sync: false           # tu email, para ver /admin
