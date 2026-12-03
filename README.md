@@ -14,6 +14,7 @@ Prueba la página de propinas de ejemplo en `/t/demo`.
 ## Funcionalidades
 
 - **Bote del local en un toque**: la etiqueta NFC apunta a `/b/<local>` y el cliente elige 2, 3, 5 € u otra cantidad y paga con **Apple Pay / Google Pay** sin salir de la página (o con tarjeta).
+- **Modelo de negocio**: cuota de alta única por local (150 €) + comisión por propina (2 % + 0,05 €), cobradas automáticamente con Stripe Connect. Panel de la plataforma en `/admin`.
 - **Panel del local** `/panel/locales/<id>`: bote por repartir, totales de hoy / 7 días / mes, lista de propinas, historial de repartos, exportación a Excel (CSV), QR y grabación NFC.
 - **Página personal** `/t/<enlace>` optimizada para móvil: importes rápidos (2/3/5 € u otra), valoración ★, mensaje y nombre.
 - **El cliente puede cubrir la comisión** de pago para que llegue el 100 % de la propina.
@@ -33,6 +34,10 @@ Prueba la página de propinas de ejemplo en `/t/demo`.
 | `STRIPE_PUBLISHABLE_KEY` | Muestra el botón directo de Apple Pay / Google Pay (`pk_test_…` / `pk_live_…`) | vacío = sólo Stripe Checkout |
 | `STRIPE_WEBHOOK_SECRET` | Webhook `POST /webhooks/stripe` (`checkout.session.completed`, `payment_intent.succeeded`) | — |
 | `PRESETS` | Importes rápidos en euros | `2,3,5` |
+| `SETUP_FEE_EUR` | Cuota de alta única por local (0 = sin cuota) | `150` |
+| `PLATFORM_FEE_PCT` / `PLATFORM_FEE_FIXED_CENTS` | Comisión de la plataforma por propina al bote | `2` / `5` |
+| `STRIPE_CONNECT` | `1` = cada local cobra en su propia cuenta Stripe y la comisión llega sola a la plataforma | apagado |
+| `ADMIN_EMAILS` | Emails (separados por comas) que pueden ver `/admin` con comisiones y altas | — |
 | `FEE_PCT` / `FEE_FIXED_CENTS` | Comisión de pago estimada | `1.5` / `25` |
 | `DB_PATH` | Archivo SQLite | `./taptap.db` |
 

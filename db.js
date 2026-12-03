@@ -79,6 +79,17 @@ CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger(user_id);
 CREATE INDEX IF NOT EXISTS idx_ledger_venue ON ledger(venue_id);
 `);
 
+// Migraciones sencillas: añade columnas nuevas a bases de datos existentes.
+const addCol = (table, col, def) => {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+};
+addCol('venues', 'stripe_account', 'TEXT');          // cuenta conectada (Stripe Connect Express) del local
+addCol('venues', 'charges_enabled', 'INTEGER NOT NULL DEFAULT 0');
+addCol('venues', 'setup_paid_at', 'TEXT');           // fecha de pago de la cuota de alta
+addCol('venues', 'setup_ref', 'TEXT');
+addCol('venues', 'setup_cents', 'INTEGER NOT NULL DEFAULT 0');
+addCol('tips', 'platform_fee_cents', 'INTEGER NOT NULL DEFAULT 0'); // comisión de la plataforma (p. ej. 0,5 %)
+
 function tx(fn) {
   db.exec('BEGIN IMMEDIATE');
   try { const r = fn(); db.exec('COMMIT'); return r; }

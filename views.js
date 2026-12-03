@@ -72,7 +72,7 @@ function tipPage({ target, isVenue, action, presets, feeInfo, msg, demoMode, str
       <label class="amt"><input type="radio" name="preset" value="custom"><span>Otra</span></label>
     </div>
     <label class="custom hidden" id="customWrap">Cantidad (€)<input name="custom" inputmode="decimal" placeholder="7,50"></label>
-    <label class="check"><input type="checkbox" name="cover_fee" checked data-pct="${feeInfo.pct}" data-fixed="${feeInfo.fixed}"><span>Añadir la comisión de pago (<b id="feeTxt"></b>) para que llegue el 100 %</span></label>
+    <label class="check"><input type="checkbox" name="cover_fee" checked data-pct="${feeInfo.pct}" data-fixed="${feeInfo.fixed}" data-ppct="${feeInfo.ppct || 0}" data-pfixed="${feeInfo.pfixed || 0}"><span>Añadir los gastos de gestión (<b id="feeTxt"></b>) para que llegue el 100 %</span></label>
     ${stripePk ? `<div id="express" data-pk="${esc(stripePk)}"></div>
     <p class="flash err hidden" id="payErr"></p>` : ''}
     <button class="btn big ${stripePk ? 'ghost' : ''}" id="payBtn">${stripePk ? 'Pagar con tarjeta' : 'Dejar propina'}</button>
@@ -92,7 +92,7 @@ ${stripePk ? '<script src="https://js.stripe.com/v3/"></script>' : ''}`, { bare:
 const demoCheckout = (tip, targetName) => layout('Pago', `
 <section class="narrow card">
   <p class="muted">Pasarela de pago de demostración</p>
-  <h2>${eur(tip.amount_cents + (tip.covered_fee ? tip.fee_cents : 0))}</h2>
+  <h2>${eur(tip.amount_cents + (tip.covered_fee ? tip.fee_cents + (tip.platform_fee_cents || 0) : 0))}</h2>
   <p>Propina para <b>${esc(targetName)}</b></p>
   <form method="post" action="/pago/${esc(tip.uid)}/demo" class="stack">
     <label>Tarjeta<input value="4242 4242 4242 4242" readonly></label>
@@ -179,13 +179,23 @@ ${user.goal_cents ? `<section class="card"><small>Objetivo del mes: ${eur(stats.
 }
 
 // Panel del responsable del local: bote, totales, enlace NFC, movimientos y repartos.
-function venueAdmin({ venue, user, members, payouts, tips, pool, stats, boteUrl, chooseUrl, qrDataUrl, msg, ok }) {
+function venueAdmin({ venue, user, members, payouts, tips, pool, stats, boteUrl, chooseUrl, qrDataUrl, msg, ok, activation: a }) {
   const st = (label, x) => `<div class="card stat"><small>${label}</small><b>${eur(x.s)}</b><small>${x.c} propinas</small></div>`;
   const share = members.length ? Math.floor(pool / members.length) : 0;
   return layout(venue.name, `
 ${flash(msg)}${flash(ok, 'ok')}
 <p><a href="/panel">← Mi panel</a></p>
 <h1>${esc(venue.name)}</h1>
+${a.ready ? '' : `<section class="card activate">
+  <h3>Activa tu local para empezar a recibir propinas</h3>
+  <ol class="steps-list">
+    ${a.setupFee ? `<li class="${a.setupPaid ? 'done' : ''}"><div><b>Cuota de alta: ${eur(a.setupFee)}</b> <small>Pago único. Incluye la página del bote, el panel y las etiquetas NFC/QR.</small></div>
+      ${a.setupPaid ? '<span class="tag">✓ Pagada</span>' : `<form method="post" action="/panel/locales/${venue.id}/activar"><button class="btn sm">Pagar alta${a.demo ? ' (demo)' : ''}</button></form>`}</li>` : ''}
+    ${a.connect ? `<li class="${a.connected ? 'done' : ''}"><div><b>Cuenta de cobro</b> <small>Conecta la cuenta bancaria del local con Stripe. Las propinas llegarán a tu banco cada lunes.</small></div>
+      ${a.connected ? '<span class="tag">✓ Conectada</span>' : `<form method="post" action="/panel/locales/${venue.id}/stripe"><button class="btn sm" ${a.setupPaid ? '' : 'disabled'}>${a.started ? 'Completar datos' : 'Conectar'}${a.demo ? ' (demo)' : ''}</button></form>`}</li>` : ''}
+  </ol>
+  <small>Hasta que el local esté activo, el enlace NFC muestra "local no activo".</small>
+</section>`}
 <section class="grid4">
   <div class="card stat hl"><small>Bote por repartir</small><b>${eur(pool)}</b><small>${members.length} personas · ${eur(share)} cada una</small></div>
   ${st('Hoy', stats.today)}${st('Últimos 7 días', stats.week)}${st('Este mes', stats.month)}
@@ -214,11 +224,38 @@ ${flash(msg)}${flash(ok, 'ok')}
   </div>
 </section>
 <section class="card">
+  <small>Gastos de gestión por propina: pago con tarjeta (≈${'1,5 % + 0,25 €'}) + plataforma ${String(a.fee.pct).replace('.', ',')} % + ${eur(a.fee.fixed)}. Si el cliente marca "añadir gastos", al equipo le llega el 100 %.${a.stripeDash ? ` <form method="post" action="/panel/locales/${venue.id}/stripe/panel" class="inline"><button class="link">Ver mis ingresos en Stripe</button></form>` : ''}</small>
   <div class="row"><h3>Propinas recibidas</h3><a class="btn sm ghost" style="flex:0 0 auto" href="/panel/locales/${venue.id}/propinas.csv">Descargar Excel (CSV)</a></div>
   <small>Total histórico: <b>${eur(stats.all.s)}</b> en ${stats.all.c} propinas. Importes netos que entran al bote.</small>
   ${tips.length ? `<ul class="feed">${tips.map((t) => `<li><div><b>${eur(t.net)}</b><small>${when(t.paid_at)}${t.payer_name ? ' · ' + esc(t.payer_name) : ''}</small></div>
     <div class="r">${stars(t.rating)}</div>${t.message ? `<p class="msg">“${esc(t.message)}”</p>` : ''}</li>`).join('')}</ul>`
     : '<p class="muted">Aún no hay propinas en el bote. Graba la etiqueta NFC y ponla en la barra o en las mesas.</p>'}
+</section>`, { user });
+}
+
+const venueInactive = (v) => layout(v.name, `
+<section class="tip">
+  <div class="avatar">🍽️</div>
+  <h1>${esc(v.name)}</h1>
+  <p>Este local todavía no está activo para recibir propinas.</p>
+  <p class="muted">Gracias por querer dejar propina. Vuelve a intentarlo en unos días.</p>
+</section>`, { bare: true });
+
+// Panel de la plataforma: cuotas de alta y comisiones cobradas.
+function platformAdmin({ user, venues, month, all, setup, config }) {
+  return layout('Plataforma', `
+<h1>Plataforma</h1>
+<p class="muted">${config.demo ? '🧪 Modo demo' : config.live ? '🟢 Stripe en modo real' : '🧪 Stripe en modo prueba'} · Comisión ${String(config.pct).replace('.', ',')} % + ${eur(config.fixed)} por propina · Alta ${eur(config.setup)} · Stripe Connect ${config.connect ? 'activado' : 'desactivado'}</p>
+<section class="grid4">
+  <div class="card stat hl"><small>Comisiones este mes</small><b>${eur(month.f)}</b><small>${month.n} propinas · ${eur(month.vol)}</small></div>
+  <div class="card stat"><small>Comisiones totales</small><b>${eur(all.f)}</b><small>${all.n} propinas · ${eur(all.vol)}</small></div>
+  <div class="card stat"><small>Cuotas de alta cobradas</small><b>${eur(setup.s)}</b><small>${setup.c} locales</small></div>
+  <div class="card stat"><small>Ingresos totales</small><b>${eur(all.f + setup.s)}</b><small>Antes de costes de Stripe</small></div>
+</section>
+<section class="card">
+  <h3>Locales</h3>
+  <ul class="feed">${venues.map((v) => `<li><div><b>${esc(v.name)}</b><small>${esc(v.owner_email)} · ${v.n} propinas · ${eur(v.volume)} · comisión ${eur(v.fees)}</small></div>
+    <div class="row wrap">${v.setup_paid_at ? '<span class="tag">alta ✓</span>' : '<span class="tag">alta pendiente</span>'}${v.charges_enabled ? '<span class="tag">cobro ✓</span>' : '<span class="tag">sin cuenta</span>'}</div></li>`).join('') || '<p class="muted">Aún no hay locales.</p>'}</ul>
 </section>`, { user });
 }
 
@@ -239,4 +276,4 @@ const printCard = (user, qrDataUrl, tipUrl) => `<!doctype html><html lang="es"><
 
 const notFound = () => layout('No encontrado', '<section class="narrow card center"><h2>No encontrado</h2><p>Este enlace no existe.</p><a class="btn" href="/">Inicio</a></section>');
 
-module.exports = { landing, authForm, tipPage, demoCheckout, thanks, dashboard, venueAdmin, venuePage, printCard, notFound, eur };
+module.exports = { landing, authForm, tipPage, demoCheckout, thanks, dashboard, venueAdmin, venueInactive, platformAdmin, venuePage, printCard, notFound, eur };

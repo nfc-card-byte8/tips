@@ -7,11 +7,14 @@
   if (form) {
     const fee = form.querySelector('[name=cover_fee]');
     const pct = Number(fee.dataset.pct), fixed = Number(fee.dataset.fixed);
+    const ppct = Number(fee.dataset.ppct || 0), pfixed = Number(fee.dataset.pfixed || 0);
+    // Igual que en el servidor: comisión de pago + comisión de la plataforma (sólo bote del local).
+    const feeOf = (amt) => (amt ? Math.round(amt * pct / 100) + fixed + (ppct || pfixed ? Math.round(amt * ppct / 100) + pfixed : 0) : 0);
     const update = () => {
       const p = form.querySelector('[name=preset]:checked')?.value;
       $('#customWrap').classList.toggle('hidden', p !== 'custom');
       const amt = p === 'custom' ? Math.round(parseFloat(form.custom.value.replace(',', '.')) * 100) || 0 : Number(p);
-      const f = amt ? Math.round(amt * pct / 100) + fixed : 0;
+      const f = feeOf(amt);
       $('#feeTxt').textContent = eur(f);
       const tot = eur(amt + (fee.checked ? f : 0));
       $('#payBtn').textContent = express ? (amt ? `Pagar ${tot} con tarjeta` : 'Pagar con tarjeta') : (amt ? `Dejar ${tot}` : 'Dejar propina');
@@ -19,7 +22,7 @@
     const amountNow = () => {
       const p = form.querySelector('[name=preset]:checked')?.value;
       const amt = p === 'custom' ? Math.round(parseFloat(form.custom.value.replace(',', '.')) * 100) || 0 : Number(p);
-      return { amt, total: amt ? amt + (fee.checked ? Math.round(amt * pct / 100) + fixed : 0) : 0 };
+      return { amt, total: amt ? amt + (fee.checked ? feeOf(amt) : 0) : 0 };
     };
     const express = $('#express');
     form.addEventListener('input', update);
