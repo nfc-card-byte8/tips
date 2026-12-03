@@ -8,7 +8,8 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      # Pon aquí la URL que te asigne Render (la que irá en los QR/NFC)
+      # Opcional: si lo dejas vacío se usa la URL de Render (RENDER_EXTERNAL_URL).
+      # Ponlo sólo si usas un dominio propio, p. ej. https://propinas.tubar.com
       - key: BASE_URL
         sync: false
       # Pagos con Stripe (ver docs/STRIPE.md). Sin ellas la app funciona en modo demo.
