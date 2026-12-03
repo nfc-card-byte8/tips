@@ -13,7 +13,9 @@ Prueba la página de propinas de ejemplo en `/t/demo`.
 
 ## Funcionalidades
 
-- **Página personal** `/t/<enlace>` optimizada para móvil: importes rápidos (2/5/10 € u otra), valoración ★, mensaje y nombre.
+- **Bote del local en un toque**: la etiqueta NFC apunta a `/b/<local>` y el cliente elige 2, 3, 5 € u otra cantidad y paga con **Apple Pay / Google Pay** sin salir de la página (o con tarjeta).
+- **Panel del local** `/panel/locales/<id>`: bote por repartir, totales de hoy / 7 días / mes, lista de propinas, historial de repartos, exportación a Excel (CSV), QR y grabación NFC.
+- **Página personal** `/t/<enlace>` optimizada para móvil: importes rápidos (2/3/5 € u otra), valoración ★, mensaje y nombre.
 - **El cliente puede cubrir la comisión** de pago para que llegue el 100 % de la propina.
 - **QR descargable, tarjeta imprimible y grabación NFC** desde el navegador (Web NFC en Chrome Android).
 - **Panel**: saldo, hoy / 7 días, valoración media, objetivo mensual, últimas propinas con mensajes.
@@ -27,12 +29,16 @@ Prueba la página de propinas de ejemplo en `/t/demo`.
 |---|---|---|
 | `PORT` | Puerto | `3000` |
 | `BASE_URL` | URL pública (la que va en QR/NFC) | `http://localhost:PORT` |
-| `STRIPE_SECRET_KEY` | Activa pagos reales con Stripe Checkout (Apple Pay, Google Pay, tarjeta) | vacío = modo demo |
-| `STRIPE_WEBHOOK_SECRET` | Webhook `POST /webhooks/stripe` (`checkout.session.completed`) | — |
+| `STRIPE_SECRET_KEY` | Activa pagos reales con Stripe (`sk_test_…` en pruebas, `sk_live_…` en real) | vacío = modo demo |
+| `STRIPE_PUBLISHABLE_KEY` | Muestra el botón directo de Apple Pay / Google Pay (`pk_test_…` / `pk_live_…`) | vacío = sólo Stripe Checkout |
+| `STRIPE_WEBHOOK_SECRET` | Webhook `POST /webhooks/stripe` (`checkout.session.completed`, `payment_intent.succeeded`) | — |
+| `PRESETS` | Importes rápidos en euros | `2,3,5` |
 | `FEE_PCT` / `FEE_FIXED_CENTS` | Comisión de pago estimada | `1.5` / `25` |
 | `DB_PATH` | Archivo SQLite | `./taptap.db` |
 
 Requiere Node 22.5+ (usa `node:sqlite` integrado).
+
+Guía paso a paso para crear la cuenta de Stripe y activar Apple Pay / Google Pay: [docs/STRIPE.md](docs/STRIPE.md).
 
 ## Pendiente para producción
 

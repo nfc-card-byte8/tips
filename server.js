@@ -9,15 +9,18 @@ const V = require('./views');
 const PORT = Number(process.env.PORT || 3000);
 const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
 const STRIPE_KEY = process.env.STRIPE_SECRET_KEY || '';      // sin clave => modo demo
+const STRIPE_PK = process.env.STRIPE_PUBLISHABLE_KEY || '';  // activa el botón directo de Apple Pay / Google Pay
 const FEE_PCT = Number(process.env.FEE_PCT ?? 1.5);           // comisión de pago estimada (%)
 const FEE_FIXED = Number(process.env.FEE_FIXED_CENTS ?? 25);  // + fijo en céntimos
-const PRESETS = [200, 500, 1000];
+// Importes rápidos en euros (por defecto 2, 3 y 5 €), configurables con PRESETS="2,3,5".
+const PRESETS = String(process.env.PRESETS || '2,3,5').split(',').map((x) => Math.round(parseFloat(x) * 100)).filter((x) => x > 0).slice(0, 4);
 const MIN_TIP = 100, MAX_TIP = 50000, MIN_WITHDRAW = 500;
 
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.urlencoded({ extended: false, limit: '20kb' }));
+app.use('/api', express.json({ limit: '10kb' }));
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h' }));
 app.use((req, res, next) => { res.set({ 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' }); next(); });
 
@@ -85,36 +88,68 @@ function tipTarget(tip) {
   const v = q('SELECT name,slug FROM venues WHERE id=?').get(tip.venue_id); return { name: `Equipo de ${v.name}`, back: `/v/${v.slug}` };
 }
 
-async function createTip(req, res, target, isVenue) {
-  const b = req.body;
+const payOpts = () => ({ presets: PRESETS, feeInfo: { pct: FEE_PCT, fixed: FEE_FIXED }, demoMode: !STRIPE_KEY, stripePk: STRIPE_KEY ? STRIPE_PK : '' });
+const pageTarget = (target, isVenue) => (isVenue ? { name: `Equipo de ${target.name}`, slug: target.slug } : target);
+const tipAction = (target, isVenue) => (isVenue ? `/v/${target.slug}/bote` : `/t/${target.handle}`);
+
+// Valida los datos del formulario y guarda la propina como pendiente. Devuelve { tip } o { error }.
+function insertTip(b, target, isVenue) {
   const amount = b.preset === 'custom' ? parseEuros(b.custom) : Number(b.preset);
-  const render = (msg) => res.status(400).send(V.tipPage({ target: isVenue ? { name: `Equipo de ${target.name}` } : target, isVenue, presets: PRESETS, feeInfo: { pct: FEE_PCT, fixed: FEE_FIXED }, msg, demoMode: !STRIPE_KEY }));
-  if (!Number.isInteger(amount) || amount < MIN_TIP || amount > MAX_TIP) return render(`La propina debe estar entre ${V.eur(MIN_TIP)} y ${V.eur(MAX_TIP)}.`);
+  if (!Number.isInteger(amount) || amount < MIN_TIP || amount > MAX_TIP) return { error: `La propina debe estar entre ${V.eur(MIN_TIP)} y ${V.eur(MAX_TIP)}.` };
   const rating = Number(b.rating);
   const tip = {
-    uid: rid(12), fee: feeFor(amount), covered: b.cover_fee ? 1 : 0,
+    uid: rid(12), amount, fee: feeFor(amount), covered: b.cover_fee && b.cover_fee !== 'false' ? 1 : 0,
     rating: rating >= 1 && rating <= 5 ? rating : null,
   };
+  tip.charge = amount + (tip.covered ? tip.fee : 0);
   q(`INSERT INTO tips(uid,user_id,venue_id,amount_cents,fee_cents,covered_fee,payer_name,message,rating,provider)
      VALUES(?,?,?,?,?,?,?,?,?,?)`).run(tip.uid, isVenue ? null : target.id, isVenue ? target.id : null, amount, tip.fee, tip.covered,
     String(b.payer_name || '').slice(0, 40), String(b.message || '').slice(0, 200), tip.rating, STRIPE_KEY ? 'stripe' : 'demo');
+  return { tip };
+}
+const tipLabel = (target, isVenue) => `Propina para ${isVenue ? 'el equipo de ' + target.name : target.name}`;
 
+// Formulario clásico: redirige a Stripe Checkout (tarjeta, Apple Pay, Google Pay) o a la pasarela demo.
+async function createTip(req, res, target, isVenue) {
+  const render = (msg) => res.status(400).send(V.tipPage({ target: pageTarget(target, isVenue), isVenue, action: tipAction(target, isVenue), msg, ...payOpts() }));
+  const { tip, error } = insertTip(req.body, target, isVenue);
+  if (error) return render(error);
   if (!STRIPE_KEY) return res.redirect(303, `/pago/${tip.uid}`);
   try {
-    const charge = amount + (tip.covered ? tip.fee : 0);
     const s = await stripe('POST', 'checkout/sessions', {
-      mode: 'payment', 'line_items[0][quantity]': 1,
+      mode: 'payment', 'line_items[0][quantity]': 1, locale: 'es',
       'line_items[0][price_data][currency]': 'eur',
-      'line_items[0][price_data][unit_amount]': charge,
-      'line_items[0][price_data][product_data][name]': `Propina para ${isVenue ? 'el equipo de ' + target.name : target.name}`,
-      client_reference_id: tip.uid, 'metadata[tip_uid]': tip.uid,
+      'line_items[0][price_data][unit_amount]': tip.charge,
+      'line_items[0][price_data][product_data][name]': tipLabel(target, isVenue),
+      client_reference_id: tip.uid, 'metadata[tip_uid]': tip.uid, 'payment_intent_data[metadata][tip_uid]': tip.uid,
       success_url: `${BASE_URL}/pago/${tip.uid}/ok?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${BASE_URL}${isVenue ? '/v/' + target.slug + '/bote' : '/t/' + target.handle}`,
+      cancel_url: `${BASE_URL}${tipAction(target, isVenue)}`,
     });
     q('UPDATE tips SET provider_ref=? WHERE uid=?').run(s.id, tip.uid);
     res.redirect(303, s.url);
   } catch (e) { console.error(e); render('No se pudo iniciar el pago. Inténtalo de nuevo.'); }
 }
+
+// Botón directo de Apple Pay / Google Pay (Stripe Express Checkout Element):
+// el navegador pide aquí el PaymentIntent justo cuando el cliente confirma en su móvil.
+app.post('/api/propina', async (req, res) => {
+  if (!STRIPE_KEY || !STRIPE_PK) return res.status(400).json({ error: 'Pagos no configurados.' });
+  const b = req.body || {};
+  const isVenue = b.kind === 'venue';
+  const target = isVenue ? q('SELECT * FROM venues WHERE slug=?').get(String(b.slug || ''))
+    : q('SELECT id,name,handle FROM users WHERE handle=?').get(String(b.slug || '').toLowerCase());
+  if (!target) return res.status(404).json({ error: 'No encontrado.' });
+  const { tip, error } = insertTip(b, target, isVenue);
+  if (error) return res.status(400).json({ error });
+  try {
+    const pi = await stripe('POST', 'payment_intents', {
+      amount: tip.charge, currency: 'eur', 'automatic_payment_methods[enabled]': 'true',
+      description: tipLabel(target, isVenue), 'metadata[tip_uid]': tip.uid,
+    });
+    q('UPDATE tips SET provider_ref=? WHERE uid=?').run(pi.id, tip.uid);
+    res.json({ uid: tip.uid, clientSecret: pi.client_secret, amount: tip.charge });
+  } catch (e) { console.error(e); res.status(502).json({ error: 'No se pudo iniciar el pago. Inténtalo de nuevo.' }); }
+});
 
 // ---------- rutas públicas ----------
 app.get('/', (req, res) => res.send(V.landing(req.user)));
@@ -154,7 +189,7 @@ app.post('/logout', (req, res) => {
 app.get('/t/:handle', (req, res) => {
   const u = q('SELECT id,name,handle,title,bio,color FROM users WHERE handle=?').get(req.params.handle.toLowerCase());
   if (!u) return res.status(404).send(V.notFound());
-  res.send(V.tipPage({ target: u, isVenue: false, presets: PRESETS, feeInfo: { pct: FEE_PCT, fixed: FEE_FIXED }, demoMode: !STRIPE_KEY }));
+  res.send(V.tipPage({ target: u, isVenue: false, action: tipAction(u, false), ...payOpts() }));
 });
 app.post('/t/:handle', async (req, res) => {
   const u = q('SELECT id,name,handle,title,bio,color FROM users WHERE handle=?').get(req.params.handle.toLowerCase());
@@ -172,13 +207,16 @@ app.get('/v/:slug', (req, res) => {
 app.get('/v/:slug/bote', (req, res) => {
   const v = q('SELECT * FROM venues WHERE slug=?').get(req.params.slug);
   if (!v) return res.status(404).send(V.notFound());
-  res.send(V.tipPage({ target: { name: `Equipo de ${v.name}` }, isVenue: true, presets: PRESETS, feeInfo: { pct: FEE_PCT, fixed: FEE_FIXED }, demoMode: !STRIPE_KEY }));
+  res.send(V.tipPage({ target: pageTarget(v, true), isVenue: true, action: tipAction(v, true), ...payOpts() }));
 });
 app.post('/v/:slug/bote', async (req, res) => {
   const v = q('SELECT * FROM venues WHERE slug=?').get(req.params.slug);
   if (!v) return res.status(404).send(V.notFound());
   await createTip(req, res, v, true);
 });
+
+// Enlace corto para grabar en la etiqueta NFC del local: va directo al bote.
+app.get('/b/:slug', (req, res) => res.redirect(302, `/v/${encodeURIComponent(req.params.slug)}/bote`));
 
 // Pasarela de demostración (sólo sin STRIPE_SECRET_KEY).
 app.get('/pago/:uid', (req, res) => {
@@ -205,8 +243,13 @@ app.get('/pago/:uid/ok', async (req, res) => {
   if (!t) return res.status(404).send(V.notFound());
   if (t.status === 'pending' && STRIPE_KEY && t.provider_ref) {
     try {
-      const s = await stripe('GET', `checkout/sessions/${encodeURIComponent(t.provider_ref)}`);
-      if (s.payment_status === 'paid' && s.client_reference_id === t.uid) markPaid(t.uid, s.payment_intent);
+      if (t.provider_ref.startsWith('pi_')) {
+        const pi = await stripe('GET', `payment_intents/${encodeURIComponent(t.provider_ref)}`);
+        if (pi.status === 'succeeded' && pi.metadata?.tip_uid === t.uid) markPaid(t.uid, pi.id);
+      } else {
+        const s = await stripe('GET', `checkout/sessions/${encodeURIComponent(t.provider_ref)}`);
+        if (s.payment_status === 'paid' && s.client_reference_id === t.uid) markPaid(t.uid, s.payment_intent);
+      }
     } catch (e) { console.error(e); }
   }
   res.redirect(`/gracias/${t.uid}`);
@@ -223,6 +266,10 @@ app.post('/webhooks/stripe', express.raw({ type: '*/*' }), (req, res) => {
   const ev = JSON.parse(req.body);
   if (ev.type === 'checkout.session.completed' && ev.data.object.payment_status === 'paid') {
     markPaid(ev.data.object.client_reference_id, ev.data.object.payment_intent);
+  }
+  if (ev.type === 'payment_intent.succeeded' && ev.data.object.metadata?.tip_uid) {
+    const t = q('SELECT provider_ref FROM tips WHERE uid=?').get(ev.data.object.metadata.tip_uid);
+    if (t && t.provider_ref === ev.data.object.id) markPaid(ev.data.object.metadata.tip_uid, ev.data.object.id);
   }
   res.sendStatus(200);
 });
@@ -316,7 +363,44 @@ app.post('/panel/locales/:id/repartir', auth, (req, res) => {
     q("INSERT INTO ledger(venue_id,amount_cents,kind,ref) VALUES(?,?,'pool_out',?)").run(v.id, -share * members.length, ref);
     return { share, n: members.length };
   });
-  result ? back(res, 'ok', `Bote repartido: ${V.eur(result.share)} para cada una de las ${result.n} personas.`) : back(res, 'e', 'No hay bote suficiente para repartir.');
+  const m = result ? `ok=${encodeURIComponent(`Bote repartido: ${V.eur(result.share)} para cada una de las ${result.n} personas.`)}` : `e=${encodeURIComponent('No hay bote suficiente para repartir.')}`;
+  res.redirect(303, req.body.from === 'local' ? `/panel/locales/${v.id}?${m}` : `/panel?${m}`);
+});
+
+// ---------- panel del local (responsable) ----------
+const ownVenue = (req) => q('SELECT * FROM venues WHERE id=? AND owner_id=?').get(Number(req.params.id), req.user.id);
+const boteUrl = (v) => `${BASE_URL}/b/${v.slug}`;
+const venueTips = (vid, limit) => q(`SELECT t.*, CASE WHEN t.covered_fee THEN t.amount_cents ELSE t.amount_cents-t.fee_cents END net
+  FROM tips t WHERE t.venue_id=? AND t.status='paid' ORDER BY t.paid_at DESC ${limit ? 'LIMIT ' + Number(limit) : ''}`).all(vid);
+
+app.get('/panel/locales/:id', auth, async (req, res) => {
+  const v = ownVenue(req);
+  if (!v) return back(res, 'e', 'Sólo el responsable puede ver el panel del local.');
+  const sum = (since) => q(`SELECT COALESCE(SUM(amount_cents),0) s, COUNT(*) c FROM ledger WHERE venue_id=? AND kind='pool_in' AND created_at>=datetime('now',?)`).get(v.id, since);
+  const members = q('SELECT u.id,u.name,u.title FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.venue_id=? ORDER BY u.name').all(v.id);
+  const payouts = q(`SELECT ref, MIN(created_at) created_at, COUNT(*) n, SUM(amount_cents) total, MAX(amount_cents) share
+    FROM ledger WHERE kind='pool_share' AND ref LIKE ? GROUP BY ref ORDER BY created_at DESC LIMIT 20`).all(`pool${v.id}-%`);
+  res.send(V.venueAdmin({
+    venue: v, user: req.user, members, payouts, tips: venueTips(v.id, 50), pool: poolBalance(v.id),
+    stats: { today: sum('start of day'), week: sum('-7 days'), month: sum('start of month'), all: sum('-100 years') },
+    boteUrl: boteUrl(v), chooseUrl: `${BASE_URL}/v/${v.slug}`, qrDataUrl: await qrFor(boteUrl(v)),
+    msg: req.query.e, ok: req.query.ok,
+  }));
+});
+app.get('/panel/locales/:id/qr.png', auth, async (req, res) => {
+  const v = ownVenue(req);
+  if (!v) return res.status(404).send(V.notFound());
+  res.type('png').send(await QRCode.toBuffer(boteUrl(v), { margin: 2, width: 1024 }));
+});
+// Exportar todas las propinas del bote a CSV (abre en Excel / Google Sheets).
+app.get('/panel/locales/:id/propinas.csv', auth, (req, res) => {
+  const v = ownVenue(req);
+  if (!v) return res.status(404).send(V.notFound());
+  const cell = (x) => `"${String(x ?? '').replace(/"/g, '""').replace(/^[=+\-@]/, "'$&")}"`;
+  const num = (c) => (c / 100).toFixed(2).replace('.', ',');
+  const rows = venueTips(v.id).map((t) => [t.paid_at, num(t.amount_cents), num(t.net), t.covered_fee ? 'sí' : 'no', t.payer_name, t.message, t.rating ?? '', t.provider_ref].map(cell).join(';'));
+  res.set('Content-Disposition', `attachment; filename="propinas-${v.slug}.csv"`);
+  res.type('text/csv; charset=utf-8').send('﻿' + ['Fecha (UTC);Propina;Neto al bote;Cliente pagó comisión;Nombre;Mensaje;Valoración;Referencia', ...rows].join('\r\n'));
 });
 
 app.use((req, res) => res.status(404).send(V.notFound()));
@@ -327,4 +411,4 @@ if (!q("SELECT 1 FROM users WHERE handle='demo'").get()) {
   q('INSERT INTO users(email,pass,name,handle,title,bio) VALUES(?,?,?,?,?,?)').run('demo@taptap.local', hash(rid()), 'Lucía García', 'demo', 'Camarera · Bar La Plaza', '¡Gracias por venir! Cada propina cuenta 💜');
 }
 
-app.listen(PORT, () => console.log(`Tap-Tap Tips en ${BASE_URL} (${STRIPE_KEY ? 'Stripe' : 'modo demo'})`));
+app.listen(PORT, () => console.log(`Tap-Tap Tips en ${BASE_URL} (${STRIPE_KEY ? 'Stripe' + (STRIPE_PK ? ' + Apple Pay / Google Pay directo' : '') : 'modo demo'})`));
