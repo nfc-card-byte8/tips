@@ -28,7 +28,7 @@ Prueba la página de propinas de ejemplo en `/t/demo`.
 | Variable | Descripción | Por defecto |
 |---|---|---|
 | `PORT` | Puerto | `3000` |
-| `BASE_URL` | URL pública (la que va en QR/NFC) | `http://localhost:PORT` |
+| `BASE_URL` | URL pública (la que va en QR/NFC) | En Render, `RENDER_EXTERNAL_URL`; si no, `http://localhost:PORT` |
 | `STRIPE_SECRET_KEY` | Activa pagos reales con Stripe (`sk_test_…` en pruebas, `sk_live_…` en real) | vacío = modo demo |
 | `STRIPE_PUBLISHABLE_KEY` | Muestra el botón directo de Apple Pay / Google Pay (`pk_test_…` / `pk_live_…`) | vacío = sólo Stripe Checkout |
 | `STRIPE_WEBHOOK_SECRET` | Webhook `POST /webhooks/stripe` (`checkout.session.completed`, `payment_intent.succeeded`) | — |

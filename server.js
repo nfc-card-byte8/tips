@@ -7,7 +7,8 @@ const { tx, q, userBalance, poolBalance } = require('./db');
 const V = require('./views');
 
 const PORT = Number(process.env.PORT || 3000);
-const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+// URL pública (la que va en QR/NFC). En Render, si no se define BASE_URL, se usa la que Render da (RENDER_EXTERNAL_URL).
+const BASE_URL = (process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).trim().replace(/\/$/, '');
 const STRIPE_KEY = process.env.STRIPE_SECRET_KEY || '';      // sin clave => modo demo
 const STRIPE_PK = process.env.STRIPE_PUBLISHABLE_KEY || '';  // activa el botón directo de Apple Pay / Google Pay
 const FEE_PCT = Number(process.env.FEE_PCT ?? 1.5);           // comisión de pago estimada (%)
